@@ -1,0 +1,254 @@
+{
+  "name": "Contact Form → AI Agent → Google Sheets",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "contact-form",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 300],
+      "webhookId": "contact-form-webhook"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({\n  submission_id: $json.submission_id,\n  name: $json.form_data.name,\n  email: $json.form_data.email,\n  phone: $json.form_data.phone || 'Not provided',\n  company: $json.form_data.company || 'Not provided',\n  message: $json.form_data.message,\n  source: $json.metadata.source,\n  timestamp: $json.timestamp,\n  ip_address: $json.metadata.ip_address\n}) }}",
+        "options": {}
+      },
+      "id": "set-fields",
+      "name": "Extract Form Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [320, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini",
+        "messages": {
+          "values": [
+            {
+              "content": "You are a lead qualification and data enrichment assistant. Analyze the following contact form submission and provide:\n\n1. **Lead Score** (1-10): Based on message quality, completeness of info, and apparent intent\n2. **Lead Category**: Choose from [Hot Lead, Warm Lead, Cold Lead, Support Request, Spam/Invalid]\n3. **Priority**: Choose from [High, Medium, Low]\n4. **Suggested Tags**: Up to 3 relevant tags for categorization\n5. **Summary**: A brief 1-sentence summary of the inquiry\n6. **Recommended Action**: What should the sales/support team do next?\n\nRespond in this exact JSON format:\n{\n  \"lead_score\": number,\n  \"category\": \"string\",\n  \"priority\": \"string\",\n  \"tags\": [\"tag1\", \"tag2\"],\n  \"summary\": \"string\",\n  \"recommended_action\": \"string\",\n  \"sentiment\": \"positive|neutral|negative\"\n}"
+            },
+            {
+              "content": "=Contact Form Submission:\n\nName: {{ $json.name }}\nEmail: {{ $json.email }}\nPhone: {{ $json.phone }}\nCompany: {{ $json.company }}\nMessage: {{ $json.message }}\nSource: {{ $json.source }}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3,
+          "maxTokens": 500
+        }
+      },
+      "id": "openai-agent",
+      "name": "AI Lead Processor",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.5,
+      "position": [540, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse AI response and merge with original data\nconst formData = $('Extract Form Data').first().json;\nlet aiResponse;\n\ntry {\n  // Extract JSON from AI response\n  const aiText = $input.first().json.message?.content || $input.first().json.text || '{}';\n  const jsonMatch = aiText.match(/\\{[\\s\\S]*\\}/);\n  aiResponse = jsonMatch ? JSON.parse(jsonMatch[0]) : {};\n} catch (e) {\n  // Default values if AI parsing fails\n  aiResponse = {\n    lead_score: 5,\n    category: 'Warm Lead',\n    priority: 'Medium',\n    tags: ['needs-review'],\n    summary: 'AI processing failed - manual review needed',\n    recommended_action: 'Manual review required',\n    sentiment: 'neutral'\n  };\n}\n\n// Merge and return final data\nreturn [{\n  json: {\n    // Original form data\n    submission_id: formData.submission_id,\n    timestamp: formData.timestamp,\n    name: formData.name,\n    email: formData.email,\n    phone: formData.phone,\n    company: formData.company,\n    message: formData.message,\n    source: formData.source,\n    ip_address: formData.ip_address,\n    \n    // AI enrichment\n    lead_score: aiResponse.lead_score || 5,\n    category: aiResponse.category || 'Needs Review',\n    priority: aiResponse.priority || 'Medium',\n    tags: Array.isArray(aiResponse.tags) ? aiResponse.tags.join(', ') : '',\n    ai_summary: aiResponse.summary || '',\n    recommended_action: aiResponse.recommended_action || '',\n    sentiment: aiResponse.sentiment || 'neutral',\n    \n    // Processing metadata\n    processed_at: new Date().toISOString(),\n    ai_processed: true\n  }\n}];"
+      },
+      "id": "code-merge",
+      "name": "Merge AI Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [760, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Submission ID": "={{ $json.submission_id }}",
+            "Timestamp": "={{ $json.timestamp }}",
+            "Name": "={{ $json.name }}",
+            "Email": "={{ $json.email }}",
+            "Phone": "={{ $json.phone }}",
+            "Company": "={{ $json.company }}",
+            "Message": "={{ $json.message }}",
+            "Source": "={{ $json.source }}",
+            "Lead Score": "={{ $json.lead_score }}",
+            "Category": "={{ $json.category }}",
+            "Priority": "={{ $json.priority }}",
+            "Tags": "={{ $json.tags }}",
+            "AI Summary": "={{ $json.ai_summary }}",
+            "Recommended Action": "={{ $json.recommended_action }}",
+            "Sentiment": "={{ $json.sentiment }}",
+            "Processed At": "={{ $json.processed_at }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "google-sheets",
+      "name": "Save to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [980, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  success: true,\n  message: 'Lead processed successfully',\n  submission_id: $json.submission_id,\n  lead_score: $json.lead_score,\n  category: $json.category\n}) }}"
+      },
+      "id": "respond-success",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1200, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "error-check",
+              "leftValue": "={{ $json.error }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "exists"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "error-check",
+      "name": "Check for Errors",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [760, 500]
+    },
+    {
+      "parameters": {
+        "errorMessage": "=Lead processing failed for {{ $('Extract Form Data').first().json.email }}: {{ $json.error }}"
+      },
+      "id": "error-handler",
+      "name": "Log Error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [980, 500]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extract Form Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Form Data": {
+      "main": [
+        [
+          {
+            "node": "AI Lead Processor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Lead Processor": {
+      "main": [
+        [
+          {
+            "node": "Merge AI Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge AI Results": {
+      "main": [
+        [
+          {
+            "node": "Save to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check for Errors": {
+      "main": [
+        [
+          {
+            "node": "Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "lead-generation"
+    },
+    {
+      "name": "ai-automation"
+    }
+  ],
+  "pinData": {}
+}

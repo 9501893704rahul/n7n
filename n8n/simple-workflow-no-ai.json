@@ -1,0 +1,82 @@
+{
+  "name": "Simple Contact Form → Google Sheets (No AI)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "contact-form-simple",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-simple",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 300],
+      "webhookId": "contact-form-simple"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Submission ID": "={{ $json.submission_id }}",
+            "Timestamp": "={{ $json.timestamp }}",
+            "Name": "={{ $json.form_data.name }}",
+            "Email": "={{ $json.form_data.email }}",
+            "Phone": "={{ $json.form_data.phone || 'N/A' }}",
+            "Company": "={{ $json.form_data.company || 'N/A' }}",
+            "Message": "={{ $json.form_data.message }}",
+            "Source": "={{ $json.metadata.source }}",
+            "IP Address": "={{ $json.metadata.ip_address }}",
+            "Status": "New"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-simple",
+      "name": "Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [320, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: true, submission_id: $('Webhook').first().json.submission_id }) }}"
+      },
+      "id": "respond-simple",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [540, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Google Sheets", "type": "main", "index": 0 }]]
+    },
+    "Google Sheets": {
+      "main": [[{ "node": "Respond", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}
